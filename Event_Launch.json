@@ -1,0 +1,204 @@
+{
+  "name": "Event Manager",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Event Launch & Marketing Brief",
+        "formDescription": "Use this form to automatically draft an Eventbrite listing, block the company calendar, and generate social media ad copy. Once submitted, check your email to review and go live.",
+        "formFields": {
+          "values": [
+            { "fieldLabel": "Event Name", "requiredField": true },
+            { "fieldLabel": "Date", "fieldType": "date", "requiredField": true },
+            { "fieldLabel": "Start time", "placeholder": "e.g. 10:00 AM", "requiredField": true },
+            { "fieldLabel": "Duration (Hours)", "fieldType": "number", "requiredField": true },
+            { "fieldLabel": "Virtual Meeting Link", "placeholder": "Paste the meeting link here.", "requiredField": true },
+            { "fieldLabel": "Ticket Price", "placeholder": "e.g., \"49.00\" or \"Free\". (No currency symbols needed).", "requiredField": true },
+            { "fieldLabel": "Available Tickets", "requiredField": true },
+            { "fieldLabel": "Event Description", "fieldType": "textarea", "placeholder": "Describe the \"Why,\" the \"Who,\" and the \"Key Takeaways\" for the ad copy.", "requiredField": true },
+            { "fieldLabel": "Target Audience", "placeholder": "e.g., \"Small business owners\" or \"Tech enthusiasts.\"" }
+          ]
+        },
+        "options": {
+          "customCss": ":root { --font-family: 'Open Sans', sans-serif; --color-submit-btn-bg: #ff6d5a; --color-submit-btn-text: #ffffff; }"
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.5,
+      "position": [0, 0],
+      "id": "19be6c70-8d59-40c7-bd6a-00aab954ca08",
+      "name": "On form submission",
+      "webhookId": "46580612-68ae-46a2-ba73-51b132b1336d"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.item.json;\n\nfunction parseTimeTo24h(timeStr) {\n    if (!timeStr) return { h: 12, m: 0 };\n    let t = timeStr.toLowerCase().replace(/\\s/g, '');\n    let isPM = t.includes('p');\n    let cleanTime = t.replace(/[apm]/g, '');\n    let [hours, minutes] = cleanTime.split(':');\n    let h = parseInt(hours, 10);\n    let m = minutes ? parseInt(minutes, 10) : 0;\n    if (isPM && h < 12) h += 12;\n    if (!isPM && h === 12) h = 0;\n    return { h, m };\n}\n\nconst rawDate = input[\"Date\"]; \nconst startTimeStr = input[\"Start time\"]; \nconst duration = parseFloat(input[\"Duration (Hours)\"]) || 1; \nconst priceStr = String(input[\"Ticket Price\"] || \"0\"); \nconst quantity = parseInt(input[\"Available Tickets\"]) || 50; \n\nconst baseDate = new Date(rawDate);\nconst timeObj = parseTimeTo24h(startTimeStr);\nconst startDate = new Date(baseDate);\nstartDate.setHours(timeObj.h, timeObj.m, 0, 0);\nconst endDate = new Date(startDate.getTime() + (duration * 60 * 60 * 1000));\nconst cleanPrice = parseFloat(priceStr.replace(/[^0-9.]/g, '')) || 0;\n\nreturn {\n  event_name: input[\"Event Name\"],\n  description_short: input[\"Event Description\"],\n  target_audience: input[\"Target Audience\"],\n  location: input[\"Virtual Meeting Link\"],\n  is_virtual: true,\n  price: cleanPrice,\n  quantity: quantity,\n  start_iso: startDate.toISOString(),\n  end_iso: endDate.toISOString(),\n  sales_start_iso: new Date().toISOString().split(\".\")[0] + \"Z\",\n  sales_end_iso: startDate.toISOString().split(\".\")[0] + \"Z\",\n  friendly_date: startDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),\n  friendly_time: startTimeStr\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [208, 0],
+      "id": "74609e44-26c5-4b5e-945b-af4209442b25",
+      "name": "Code"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-flash-lite",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            { "content": "You are a world-class Event Marketing Specialist. Return JSON with: eventbrite_description, facebook_ad, calendar_summary.", "role": "model" },
+            { "content": "={{ `Write marketing copy for: ${$node[\"Code\"].json.event_name}` }}" }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.1,
+      "position": [416, 0],
+      "id": "0b9f92eb-a86f-46ff-bc1a-e41a895527d6",
+      "name": "AI Brain",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawText = $input.item.json.content.parts[0].text;\nreturn JSON.parse(rawText);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [736, 0],
+      "id": "3f062b7b-8fb5-4ede-927d-078063e9991d",
+      "name": "Parse_AI_Response"
+    },
+    {
+      "parameters": {
+        "url": "https://www.eventbriteapi.com/v3/users/me/organizations/",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "eventbriteOAuth2Api",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [928, 0],
+      "id": "32e1650f-72c6-4702-8dae-3b5b8762ea3b",
+      "name": "Get Eventbrite API",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.eventbriteapi.com/v3/organizations/{{ $json.organizations[0].id }}/events/",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "eventbriteOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  \"event\": {\n    \"name\": { \"html\": $node[\"Code\"].json.event_name },\n    \"description\": { \"html\": $node[\"Parse_AI_Response\"].json.eventbrite_description },\n    \"start\": { \"timezone\": \"UTC\", \"utc\": $node[\"Code\"].json.start_iso.split(\".\")[0] + \"Z\" },\n    \"end\": { \"timezone\": \"UTC\", \"utc\": $node[\"Code\"].json.end_iso.split(\".\")[0] + \"Z\" },\n    \"currency\": \"USD\",\n    \"online_event\": true,\n    \"listed\": true\n  }\n}\n}}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1120, 0],
+      "id": "746ca637-cf7f-448a-b0fa-764db0d12faf",
+      "name": "Eventbrite Create Event (Shell)",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.eventbriteapi.com/v3/events/{{ $json.id }}/ticket_classes/",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "eventbriteOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  \"ticket_class\": {\n    \"name\": \"General Admission\",\n    \"quantity_total\": $node[\"Code\"].json.quantity,\n    \"sales_start\": $node[\"Code\"].json.sales_start_iso,\n    \"sales_end\": $node[\"Code\"].json.sales_end_iso,\n    \"free\": $node[\"Code\"].json.price === 0,\n    \"cost\": $node[\"Code\"].json.price > 0 ? `USD,${$node[\"Code\"].json.price * 100}` : undefined,\n    \"sales_channels\": [\"online\"]\n  }\n}\n}}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1328, 0],
+      "id": "f1dfe701-46fc-42dc-b365-1d4b2bbe50c0",
+      "name": "Eventbrite Create Event",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "calendar": { "__rl": true, "mode": "list", "value": "" },
+        "start": "={{ $node[\"Code\"].json.start_iso }}",
+        "end": "={{ $node[\"Code\"].json.end_iso }}",
+        "additionalFields": {
+          "description": "={{ $node[\"Parse_AI_Response\"].json.calendar_summary }}",
+          "location": "={{ $node[\"Code\"].json.location }}",
+          "summary": "={{ $node[\"Code\"].json.event_name }}"
+        }
+      },
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [1536, 0],
+      "id": "a7959bc1-c923-4a70-8e11-d8807e69b41e",
+      "name": "Google Calendar Create Event",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "sendTo": "your.email@company.com",
+        "subject": "=⚠️ Action Required: Approve Ads for {{ $node[\"Code\"].json.event_name }}",
+        "message": "=<div style=\"font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #eee; padding: 20px; border-radius: 10px;\">\n  <h2 style=\"color: #2e7d32; margin-top: 0;\">Logistics Complete!</h2>\n  <p>The event has been successfully drafted on <strong>Eventbrite</strong> and scheduled on <strong>Google Calendar</strong>.</p>\n  <p>Please review the AI-generated Facebook ad copy below. If it looks good, click the button to go live.</p>\n  <hr style=\"border: 0; border-top: 1px solid #eee; margin: 20px 0;\">\n  <h3 style=\"color: #1976d2; margin-bottom: 10px;\">🔵 Facebook Ad Copy</h3>\n  <div style=\"background: #f9f9f9; padding: 15px; border-radius: 5px; border-left: 5px solid #1976d2; font-style: italic;\">\n    {{ $node[\"Parse_AI_Response\"].json.facebook_ad }}\n  </div>\n  <hr style=\"border: 0; border-top: 1px solid #eee; margin: 25px 0;\">\n  <div style=\"text-align: center;\">\n    <a href=\"{{ $execution.resumeUrl }}\" style=\"display: inline-block; background-color: #2ea44f; color: white; padding: 18px 35px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 16px;\">\n       APPROVE & POST TO FACEBOOK\n    </a>\n  </div>\n</div>"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [1744, 0],
+      "id": "4b88f705-d8d4-4cc8-ba36-11504bd7fb0f",
+      "name": "Send a message",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {
+          "rawBody": true,
+          "responseData": "✅ Your approval has been received! The ads are being posted to social media now."
+        }
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1952, 0],
+      "id": "90272a6e-5392-4217-9340-f90e327f6efd",
+      "name": "Wait",
+      "webhookId": "9ec458ed-daff-4f44-82e0-562a74596880"
+    },
+    {
+      "parameters": {
+        "httpRequestMethod": "POST",
+        "graphApiVersion": "v23.0",
+        "node": "/[YourPage]/feed",
+        "options": {
+          "queryParameters": {
+            "parameter": [
+              { "name": "message", "value": "={{ $node[\"Parse_AI_Response\"].json.facebook_ad }}" },
+              { "name": "link", "value": "={{ $('Eventbrite Create Event (Shell)').item.json.url }}" }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1,
+      "position": [2224, 0],
+      "id": "80bca9bd-8971-48af-b239-0bceaed994fd",
+      "name": "Facebook Graph API",
+      "credentials": {}
+    }
+  ],
+  "connections": {
+    "On form submission": { "main": [[{ "node": "Code", "type": "main", "index": 0 }]] },
+    "Code": { "main": [[{ "node": "AI Brain", "type": "main", "index": 0 }]] },
+    "AI Brain": { "main": [[{ "node": "Parse_AI_Response", "type": "main", "index": 0 }]] },
+    "Parse_AI_Response": { "main": [[{ "node": "Get Eventbrite API", "type": "main", "index": 0 }]] },
+    "Get Eventbrite API": { "main": [[{ "node": "Eventbrite Create Event (Shell)", "type": "main", "index": 0 }]] },
+    "Eventbrite Create Event (Shell)": { "main": [[{ "node": "Eventbrite Create Event", "type": "main", "index": 0 }]] },
+    "Eventbrite Create Event": { "main": [[{ "node": "Google Calendar Create Event", "type": "main", "index": 0 }]] },
+    "Google Calendar Create Event": { "main": [[{ "node": "Send a message", "type": "main", "index": 0 }]] },
+    "Send a message": { "main": [[{ "node": "Wait", "type": "main", "index": 0 }]] },
+    "Wait": { "main": [[{ "node": "Facebook Graph API", "type": "main", "index": 0 }]] }
+  }
+}
